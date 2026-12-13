@@ -1,0 +1,77 @@
+// Step 1 - from the geometry to the first converged base flow, Re=1000.
+// Builds a coarse mesh of the open cavity, then climbs in Reynolds with Newton,
+// adapting the mesh after every step. The result seeds 02_cfd_sweep.edp.
+// Geometry and boundary conditions: Barbagallo, Sipp & Schmid, JFM 2009,
+// https://doi.org/10.1017/S0022112009991418
+// Run from the repository root.
+
+real[int] Reynolds=[10,50,100,200,400,700,1000];
+real tolerance=5.e-8;
+int maximumUpdates=30;
+real nu;
+
+// Cavity 1 x 1 (D=1), inlet at x=-1.2, outlet at x=2.5, top at y=0.5.
+real D=1.,L1=1.2,L2=1.5,H=0.5,L1s=0.4,L2s=0.75;
+int n=30;   // points per unit length on the initial mesh
+
+border inlet(t=H,0){x=-L1;y=t;label=1;}          // label 1: u=1, v=0
+border outlet(t=0,H){x=D+L2;y=t;label=3;}        // label 3: natural condition
+border top(t=D+L2,-L1){x=t;y=H;label=4;}          // label 4: symmetry, v=0
+border wall1s(t=-L1,-L1s){x=t;y=0;label=4;}
+border wall1(t=-L1s,0){x=t;y=0;label=2;}         // label 2: no slip
+border wall2(t=0,-D){x=0;y=t;label=2;}
+border wall3(t=0,D){x=t;y=-D;label=2;}
+border wall4(t=-D,0){x=D;y=t;label=2;}
+border wall5(t=D,D+L2s){x=t;y=0;label=2;}
+border wall5s(t=D+L2s,D+L2){x=t;y=0;label=4;}
+
+int nH=n*H,nup=n*(L1+D+L2),n1s=n*(L1-L1s),n1=n*L1s,n5=n*L2s,n5s=n*(L2-L2s);
+mesh Th=buildmesh(inlet(nH)+outlet(nH)+top(nup)+wall1s(n1s)+wall1(n1)
+                 +wall2(n)+wall3(n)+wall4(n)+wall5(n5)+wall5s(n5s));
+
+fespace Vh(Th,[P2,P2,P1]);
+Vh [ux,uy,up],[rux,ruy,rup],[dux,duy,dup];
+[ux,uy,up]=[1.,0.,0.];
+
+varf NS([du,dv,dp],[vx,vy,vq]) =
+ int2d(Th)((ux*dx(ux)+uy*dy(ux))*vx+(ux*dx(uy)+uy*dy(uy))*vy
+ +nu*(dx(ux)*dx(vx)+dy(ux)*dy(vx)+dx(uy)*dx(vy)+dy(uy)*dy(vy))
+ -up*(dx(vx)+dy(vy))-vq*(dx(ux)+dy(uy)))
+ +on(1,du=-1.+ux,dv=uy)+on(4,dv=uy)+on(2,du=ux,dv=uy);
+
+varf LNS([du,dv,dp],[vx,vy,vq]) =
+ int2d(Th)((du*dx(ux)+dv*dy(ux))*vx+(du*dx(uy)+dv*dy(uy))*vy
+ +(ux*dx(du)+uy*dy(du))*vx+(ux*dx(dv)+uy*dy(dv))*vy
+ +nu*(dx(du)*dx(vx)+dy(du)*dy(vx)+dx(dv)*dx(vy)+dy(dv)*dy(vy))
+ -dp*(dx(vx)+dy(vy))-vq*(dx(du)+dy(dv)))
+ +on(1,du=1.,dv=1.)+on(4,dv=1.)+on(2,du=1.,dv=1.);
+
+real residual=1.;
+for(int icase=0; icase<Reynolds.n; ++icase){
+  nu=1./Reynolds[icase];
+  // pass 0: Newton on the inherited mesh; pass 1: Newton again after adaptation.
+  for(int pass=0; pass<2; ++pass){
+    if(pass==1){
+      Th=adaptmesh(Th,ux,uy,up,hmin=1.e-4,hmax=0.06,nbvx=100000,splitpbedge=1);
+      [ux,uy,up]=[ux,uy,up];
+      [rux,ruy,rup]=[rux,ruy,rup];
+      [dux,duy,dup]=[dux,duy,dup];
+    }
+    rux[]=NS(0,Vh,tgv=1);
+    residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+    int updates=0;
+    while(residual>tolerance && updates<maximumUpdates){
+      matrix J=LNS(Vh,Vh,tgv=-1); set(J,solver=sparsesolver);
+      dux[]=J^-1*rux[]; ux[]-=dux[];
+      updates++;
+      rux[]=NS(0,Vh,tgv=1);
+      residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+    }
+    cout << "SEED Re=" << Reynolds[icase] << " pass=" << pass << " updates=" << updates
+         << " residual=" << residual << " nv=" << Th.nv << endl;
+    if(residual>tolerance){ cout << "SEED_FAILED" << endl; exit(1); }
+  }
+}
+savemesh(Th,"data/raw/cfd/mesh_Re_1000.msh");
+{ ofstream f("data/raw/cfd/solution_Re_1000.txt"); f << ux[]; }
+cout << "SEED_DONE nv=" << Th.nv << " nt=" << Th.nt << " ndof=" << Vh.ndof << endl;

@@ -1,0 +1,73 @@
+// Step 3 - two extra base flows outside the Re=1000:500:14000 grid, used only to
+// confirm the stability results on cases that never enter train, validation or test.
+// Each one starts from the neighbouring sweep solution. Run from the repository root.
+int[int] SeedReynolds=[2500,10500];
+int[int] TargetReynolds=[2750,10750];
+real tolerance=5.e-8;
+int maximumUpdates=20;
+
+{ ofstream init("results/logs/confirmation_cfd.csv");
+  init << "reynolds,seed_reynolds,pre_updates,pre_residual,post_updates,post_residual,converged,cpu_seconds,mesh_vertices,mesh_triangles,mixed_ndof" << endl;
+}
+for(int icase=0; icase<TargetReynolds.n; ++icase){
+  int seedRe=SeedReynolds[icase];
+  int targetRe=TargetReynolds[icase];
+  string seedTag=seedRe;
+  string targetTag=targetRe;
+  real nu=1./targetRe;
+
+  mesh Th=readmesh("data/raw/cfd/mesh_Re_"+seedTag+".msh");
+  fespace Vh(Th,[P2,P2,P1]);
+  Vh [ux,uy,up],[rux,ruy,rup],[dux,duy,dup];
+  { ifstream seed("data/raw/cfd/solution_Re_"+seedTag+".txt"); seed >> ux[]; }
+
+  varf NS([du,dv,dp],[vx,vy,vq]) =
+   int2d(Th)((ux*dx(ux)+uy*dy(ux))*vx+(ux*dx(uy)+uy*dy(uy))*vy
+   +nu*(dx(ux)*dx(vx)+dy(ux)*dy(vx)+dx(uy)*dx(vy)+dy(uy)*dy(vy))
+   -up*(dx(vx)+dy(vy))-vq*(dx(ux)+dy(uy)))
+   +on(1,du=-1.+ux,dv=uy)+on(4,dv=uy)+on(2,du=ux,dv=uy);
+
+  varf LNS([du,dv,dp],[vx,vy,vq]) =
+   int2d(Th)((du*dx(ux)+dv*dy(ux))*vx+(du*dx(uy)+dv*dy(uy))*vy
+   +(ux*dx(du)+uy*dy(du))*vx+(ux*dx(dv)+uy*dy(dv))*vy
+   +nu*(dx(du)*dx(vx)+dy(du)*dy(vx)+dx(dv)*dx(vy)+dy(dv)*dy(vy))
+   -dp*(dx(vx)+dy(vy))-vq*(dx(du)+dy(dv)))
+   +on(1,du=1.,dv=1.)+on(4,dv=1.)+on(2,du=1.,dv=1.);
+
+  real begin=clock();
+  rux[]=NS(0,Vh,tgv=1);
+  real residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+  int preUpdates=0;
+  matrix J;
+  while(residual>tolerance && preUpdates<maximumUpdates){
+    J=LNS(Vh,Vh,tgv=-1); set(J,solver=sparsesolver);
+    dux[]=J^-1*rux[]; ux[]-=dux[];
+    preUpdates++; rux[]=NS(0,Vh,tgv=1);
+    residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+  }
+  real preResidual=residual;
+  Th=adaptmesh(Th,ux,uy,up,hmin=1.e-4,hmax=0.06,nbvx=100000,splitpbedge=1);
+  [ux,uy,up]=[ux,uy,up]; [rux,ruy,rup]=[rux,ruy,rup]; [dux,duy,dup]=[dux,duy,dup];
+  rux[]=NS(0,Vh,tgv=1);
+  residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+  int postUpdates=0;
+  while(residual>tolerance && postUpdates<maximumUpdates){
+    J=LNS(Vh,Vh,tgv=-1); set(J,solver=sparsesolver);
+    dux[]=J^-1*rux[]; ux[]-=dux[];
+    postUpdates++; rux[]=NS(0,Vh,tgv=1);
+    residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+  }
+  int converged=residual<=tolerance;
+  if(converged){
+    savemesh(Th,"data/raw/cfd/mesh_Re_"+targetTag+".msh");
+    { ofstream solution("data/raw/cfd/solution_Re_"+targetTag+".txt"); solution << ux[]; }
+  }
+  { ofstream log("results/logs/confirmation_cfd.csv",append);
+    log << targetRe << "," << seedRe << "," << preUpdates << "," << preResidual << ","
+        << postUpdates << "," << residual << "," << converged << "," << clock()-begin << ","
+        << Th.nv << "," << Th.nt << "," << Vh.ndof << endl;
+  }
+  cout << "CONFIRMATION_CFD Re=" << targetRe << " seed=" << seedRe << " converged=" << converged
+       << " residual=" << residual << " seconds=" << clock()-begin << endl;
+  if(!converged) exit(1);
+}

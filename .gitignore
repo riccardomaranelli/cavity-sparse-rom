@@ -1,0 +1,11 @@
+# everything the pipeline generates
+/data/
+/models/
+/results/
+
+__pycache__/
+*.pyc
+.venv/
+.idea/
+.vscode/
+desktop.ini

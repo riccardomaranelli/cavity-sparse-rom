@@ -1,0 +1,94 @@
+// Step 7 - global linear stability of CFD and reconstructed base flows.
+//   A(U,Re) q = lambda B q,  growth rate = real(lambda), angular frequency = imag(lambda)
+// Shift-and-invert ARPACK, two shifts per base flow, six eigenpairs per shift, each
+// checked with its explicit algebraic residual. Run from the repository root.
+real[int] Tests=[2500,2750,4500,6500,8500,10500,10750,12500];
+real[int] TestShift=[6.,6.,8.,10.,12.,14.,14.,16.];
+string[int] ModerateMethods=["cfd","gappy_mod","attbeta0_mod","attgrad_mod"];
+string[int] ModerateFields=["cfd","gappy_S32_noise1_uniform_drop0",
+ "attbeta0_S32_noise1_uniform_drop0","attgrad_S32_noise1_uniform_drop0"];
+real[int] StressTests=[6500,10500];
+real[int] StressShift=[10.,14.];
+string[int] StressMethods=["gappy_stress","attbeta0_stress","attgrad_stress"];
+string[int] StressFields=["gappy_S16_noise5_shear_excluded_drop25",
+ "attbeta0_S16_noise5_shear_excluded_drop25","attgrad_S16_noise5_shear_excluded_drop25"];
+int nev=6;
+real eigTolerance=1.e-8;
+
+// Flat list of base flows: moderate scenario, stress scenario, Newton-corrected field.
+int ncases=Tests.n*ModerateMethods.n+StressTests.n*StressMethods.n+1;
+int[int] caseRe(ncases);
+real[int] caseShift(ncases);
+string[int] caseMethod(ncases),caseScenario(ncases),casePrefix(ncases);
+int nc=0;
+for(int ir=0;ir<Tests.n;++ir) for(int im=0;im<ModerateMethods.n;++im){
+  int Re=Tests[ir];
+  caseRe[nc]=Re; caseShift[nc]=TestShift[ir];
+  caseMethod[nc]=ModerateMethods[im]; caseScenario[nc]="moderate";
+  casePrefix[nc]="data/predictions/"+ModerateFields[im]+"_Re_"+Re; nc++;
+}
+for(int ir=0;ir<StressTests.n;++ir) for(int im=0;im<StressMethods.n;++im){
+  int Re=StressTests[ir];
+  caseRe[nc]=Re; caseShift[nc]=StressShift[ir];
+  caseMethod[nc]=StressMethods[im]; caseScenario[nc]="stress";
+  casePrefix[nc]="data/predictions/"+StressFields[im]+"_Re_"+Re; nc++;
+}
+caseRe[nc]=6500; caseShift[nc]=10.; caseMethod[nc]="attgrad_corrected"; caseScenario[nc]="corrected";
+casePrefix[nc]="data/warmstart/reconverged_attention_gradient"; nc++;
+
+mesh th=readmesh("data/raw/cfd/mesh_Re_14000.msh");
+fespace fuup(th,[P2,P2,P1]);
+fespace fu(th,P2);
+fespace fp(th,P1);
+fuup [ub,vb,pb];
+fp csiNSb;
+include "freefem/stability_forms.edp"
+
+{ ofstream init("results/tables/stability_multishift_raw.csv");
+  init << "reynolds,method,scenario,shift_id,shift_frequency,eigen_index,growth_rate,frequency,"
+       << "velocity_mode_norm,eigen_residual_absolute,eigen_residual_relative,norm_Aq,norm_Bq,"
+       << "arpack_tolerance,solve_cpu_seconds" << endl;
+}
+
+for(int ic=0;ic<ncases;++ic){
+  int Re=caseRe[ic]; string method=caseMethod[ic]; string scenario=caseScenario[ic];
+  string prefix=casePrefix[ic]; csiNSb=1./Re;
+  fu uu,vv; fp pp;
+  { ifstream f(prefix+"_u.txt"); f >> uu[]; }
+  { ifstream f(prefix+"_v.txt"); f >> vv[]; }
+  { ifstream f(prefix+"_p.txt"); f >> pp[]; }
+  [ub,vb,pb]=[uu,vv,pp];
+  matrix<complex> AA=vStabNScavity(fuup,fuup,tgv=-1);
+  matrix<complex> MM=vMasscavity(fuup,fuup);
+  for(int ishift=0;ishift<2;++ishift){
+    real shiftFrequency=caseShift[ic]+2.*ishift;
+    complex shift=shiftFrequency*1i;
+    matrix<complex> OP=AA-shift*MM; set(OP,solver=sparsesolver);
+    complex[int] eig(nev); fuup<complex>[int] [eVx,eVy,ePP](nev);
+    real begin=clock();
+    int k=EigenValue(OP,MM,sigma=shift,vector=eVx,value=eig,tol=eigTolerance,maxit=10000,ncv=100,driver=2);
+    real elapsed=clock()-begin; k=min(k,nev);
+    cout << "STABILITY case=" << ic+1 << "/" << ncases << " Re=" << Re << " method=" << method
+         << " shift=" << shiftFrequency << " k=" << k << " seconds=" << elapsed << endl;
+    for(int i=0;i<k;++i){
+      fuup<complex> [Ux,Uy,PP]=[eVx[i],eVy[i],ePP[i]];
+      complex[int] state=Ux[]; complex[int] Aq=AA*state; complex[int] Bq=MM*state;
+      complex[int] residual=Aq-eig(i)*Bq;
+      real normA=sqrt(real(Aq'*Aq)); real normB=sqrt(real(Bq'*Bq));
+      real normR=sqrt(real(residual'*residual));
+      real relativeResidual=normR/(normA+abs(eig(i))*normB+1.e-30);
+      real normu=sqrt(int2d(th)(abs(Ux)^2+abs(Uy)^2)); Ux[]=Ux[]/normu;
+      fu ur=real(Ux),ui=imag(Ux),vr=real(Uy),vi=imag(Uy);
+      string modePrefix="results/stability/modes/"+method+"_Re_"+Re+"_s"+ishift+"_m"+i;
+      { ofstream f(modePrefix+"_ur.txt"); f << ur[]; }
+      { ofstream f(modePrefix+"_ui.txt"); f << ui[]; }
+      { ofstream f(modePrefix+"_vr.txt"); f << vr[]; }
+      { ofstream f(modePrefix+"_vi.txt"); f << vi[]; }
+      { ofstream out("results/tables/stability_multishift_raw.csv",append);
+        out << Re << "," << method << "," << scenario << "," << ishift << "," << shiftFrequency << "," << i << ","
+            << real(eig(i)) << "," << imag(eig(i)) << "," << normu << "," << normR << ","
+            << relativeResidual << "," << normA << "," << normB << "," << eigTolerance << "," << elapsed << endl;
+      }
+    }
+  }
+}

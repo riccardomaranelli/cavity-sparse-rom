@@ -1,0 +1,88 @@
+project:
+  name: cavity_sparse_rom
+  seed: 20261009
+  device: cpu
+
+data:
+  reference_reynolds: 1000
+  common_mesh_reynolds: 14000
+  train_reynolds: [1000, 1500, 3000, 3500, 5000, 5500, 7000, 7500, 9000, 9500, 11000, 11500, 13000, 13500, 14000]
+  validation_reynolds: [2000, 4000, 6000, 8000, 10000, 12000]
+  test_reynolds: [2500, 4500, 6500, 8500, 10500, 12500]
+
+pod:
+  rank_candidates: [5, 8, 11, 14]
+  validation_relative_slack: 0.05
+
+sensors:
+  counts: [16, 32, 64]
+  noise_relative: [0.0, 0.01, 0.05]
+  missing_fractions: [0.0, 0.25]
+  strategies: [uniform, shear_focused, shear_excluded, wall_focused, wall_excluded]
+  focused_fraction: 0.4
+  minimum_boundary_distance: 0.015
+  train_examples_per_reynolds: 150
+  evaluation_replicates: 2
+  shear_layer:
+    x_min: 0.0
+    x_max: 1.0
+    y_min: -0.12
+    y_max: 0.12
+  cavity_boundary_layer:
+    x_min: 0.0
+    x_max: 1.0
+    bottom_y_max: -0.75
+    side_width: 0.10
+    y_max: -0.08
+
+gappy:
+  ridge_candidates: [0.0, 1.0e-10, 1.0e-8, 1.0e-6, 1.0e-4, 1.0e-2]
+
+training:
+  maximum_epochs_sweep: 80
+  maximum_epochs_final: 140
+  patience: 15
+  minimum_improvement: 1.0e-7
+  weight_decay: 1.0e-6
+  final_seeds: [20261009, 20261010, 20261011]
+  selection_rule: "minimum mean validation global error; ties within 2% prefer fewer parameters then shorter inference"
+  candidates:
+    - {name: deepsets_e32_lr1e3, kind: deepsets, embedding: 32, blocks: 0, heads: 1, learning_rate: 1.0e-3, batch_size: 64}
+    - {name: deepsets_e64_lr1e3, kind: deepsets, embedding: 64, blocks: 0, heads: 1, learning_rate: 1.0e-3, batch_size: 64}
+    - {name: attention_e32_h2_b1_lr1e3, kind: attention, embedding: 32, blocks: 1, heads: 2, learning_rate: 1.0e-3, batch_size: 64}
+    - {name: attention_e32_h2_b1_lr3e4, kind: attention, embedding: 32, blocks: 1, heads: 2, learning_rate: 3.0e-4, batch_size: 64}
+    - {name: attention_e32_h1_b1_lr1e3, kind: attention, embedding: 32, blocks: 1, heads: 1, learning_rate: 1.0e-3, batch_size: 64}
+    - {name: attention_e64_h2_b1_lr1e3, kind: attention, embedding: 64, blocks: 1, heads: 2, learning_rate: 1.0e-3, batch_size: 64}
+    - {name: attention_e32_h2_b2_lr1e3, kind: attention, embedding: 32, blocks: 2, heads: 2, learning_rate: 1.0e-3, batch_size: 64}
+
+gradient_loss:
+  beta_candidates: [0.0, 0.01, 0.1]
+  maximum_epochs: 60
+  patience: 8
+  minimum_improvement: 1.0e-7
+  learning_rate: 1.0e-3
+  weight_decay: 1.0e-6
+  batch_size: 64
+  final_seeds: [20261009, 20261010, 20261011]
+  selection_rule: "minimum validation gradient error among beta values whose validation velocity error is within 10% of the best"
+  velocity_scale: "mean training full-field mass energy"
+  gradient_scale: "mean training full-field H1 seminorm energy"
+
+scenarios:
+  S32_noise1_uniform_drop0:
+    requested_sensors: 32
+    noise_relative: 0.01
+    missing_fraction: 0.0
+    distribution: uniform
+    description: "moderate: 32 requested/observed sensors, 1% training velocity scale noise, no dropout"
+  S16_noise5_shear_excluded_drop25:
+    requested_sensors: 16
+    noise_relative: 0.05
+    missing_fraction: 0.25
+    distribution: shear_excluded
+    description: "stress: 16 requested, 12 observed, 5% training velocity scale noise, 25% dropout, shear layer excluded"
+
+stability:
+  old_test_reynolds: [2500, 4500, 6500, 8500, 10500, 12500]
+  independent_confirmation_reynolds: [2750, 10750]
+  # shifts, number of eigenvalues and ARPACK tolerance are set in freefem/07_stability.edp

@@ -1,0 +1,55 @@
+// Step 5 - matrices defining physical norms on the common Re=14000 finite-element space.
+// Run from the repository root.
+mesh th=readmesh("data/raw/cfd/mesh_Re_14000.msh");
+fespace Uh(th,P2);
+fespace Ph(th,P1);
+Uh u,v;
+Ph p,q;
+
+varf massP2(u,v)=int2d(th)(u*v);
+varf shearMass(u,v)=int2d(th)((x>=0.)*(x<=1.)*(abs(y)<=0.1)*u*v);
+varf kxx(u,v)=int2d(th)(dx(u)*dx(v));
+varf kyy(u,v)=int2d(th)(dy(u)*dy(v));
+varf kxy(u,v)=int2d(th)(dx(u)*dy(v));
+varf massP1(p,q)=int2d(th)(p*q);
+
+matrix M2=massP2(Uh,Uh);
+matrix Ms=shearMass(Uh,Uh);
+matrix Kxx=kxx(Uh,Uh);
+matrix Kyy=kyy(Uh,Uh);
+matrix Kxy=kxy(Uh,Uh);
+matrix Mp=massP1(Ph,Ph);
+
+{ ofstream f("data/processed/operators/mass_p2.ffmat"); f << M2; }
+{ ofstream f("data/processed/operators/shear_mass_p2.ffmat"); f << Ms; }
+{ ofstream f("data/processed/operators/kxx_p2.ffmat"); f << Kxx; }
+{ ofstream f("data/processed/operators/kyy_p2.ffmat"); f << Kyy; }
+{ ofstream f("data/processed/operators/kxy_p2.ffmat"); f << Kxy; }
+{ ofstream f("data/processed/operators/mass_p1.ffmat"); f << Mp; }
+
+Uh xp2=x,yp2=y;
+Ph xp1=x,yp1=y;
+{ ofstream f("data/processed/operators/x_p2.txt"); f << xp2[]; }
+{ ofstream f("data/processed/operators/y_p2.txt"); f << yp2[]; }
+{ ofstream f("data/processed/operators/x_p1.txt"); f << xp1[]; }
+{ ofstream f("data/processed/operators/y_p1.txt"); f << yp1[]; }
+
+cout << "OPERATORS_DONE nv=" << th.nv << " nt=" << th.nt
+     << " p2_ndof=" << Uh.ndof << " p1_ndof=" << Ph.ndof << endl;
+
+// Operators for region errors and boundary-condition diagnostics.
+varf wallRegion(u,v)=int2d(th)(
+  (x>=0.)*(x<=1.)*(y<=-0.08)*((y<=-0.75)+(x<=0.10)+(x>=0.90)>0)*u*v
+);
+varf inletBoundary(u,v)=int1d(th,1)(u*v);
+varf wallBoundary(u,v)=int1d(th,2)(u*v);
+varf symmetryBoundary(u,v)=int1d(th,4)(u*v);
+matrix Mw=wallRegion(Uh,Uh);
+matrix Bi=inletBoundary(Uh,Uh);
+matrix Bw=wallBoundary(Uh,Uh);
+matrix Bs=symmetryBoundary(Uh,Uh);
+{ ofstream f("data/processed/operators/wall_region_mass_p2.ffmat"); f << Mw; }
+{ ofstream f("data/processed/operators/inlet_boundary_mass_p2.ffmat"); f << Bi; }
+{ ofstream f("data/processed/operators/wall_boundary_mass_p2.ffmat"); f << Bw; }
+{ ofstream f("data/processed/operators/symmetry_boundary_mass_p2.ffmat"); f << Bs; }
+cout << "DIAGNOSTIC_OPERATORS_DONE" << endl;

@@ -1,0 +1,54 @@
+/////////////////////////////////////////
+////  Variational Formulation     //////
+/////////////////////////////////////////
+
+macro Div3D(u1,u2,u3) ( dx(u1)+dy(u2)+dz(u3) ) // EOM
+
+macro Div(u1,u2) ( dx(u1)+dy(u2) ) // EOM
+
+macro Conv3D(u1,u2,u3,a) ( u1*dx(a)+ u2*dy(a) + u3*dz(a) ) // EOM
+
+macro Conv(u1,u2,a) ( u1*dx(a)+ u2*dy(a) ) // EOM
+
+macro StrongLapS3D(a) ( dxx(a) + dyy(a) + dzz(a) ) // EOM
+
+macro StrongLapS(a) ( dxx(a) + dyy(a) ) // EOM
+
+macro LapS3D(a,at) ( dx(a)*dx(at) + dy(a)*dy(at) + dz(a)*dz(at) ) // EOM
+
+macro LapS(a,at) ( dx(a)*dx(at) + dy(a)*dy(at) ) // EOM
+
+macro LapV3D(u1,u2,u3,uh,vh,wh) ( 2.*dx(u1)*dx(uh) + 2.*dy(u2)*dy(vh) + 2.*dy(u3)*dy(wh) + (dy(u1)+dx(u2))*(dx(vh)+dy(uh)) + (dz(u1)+dx(u3))*(dz(uh)+dx(wh)) + (dz(u2)+dx(u3))*(dz(vh)+dy(wh))  ) // EOM
+
+macro LapV(u1,u2,uh,vh) ( 2.*dx(u1)*dx(uh) + 2.*dy(u2)*dy(vh) + (dy(u1)+dx(u2))*(dx(vh)+dy(uh)) ) // EOM
+
+macro Prod(u1,u2) ( 2.*dx(u1)*dx(u1) + 2.*dy(u2)*dy(u2) + (dy(u1)+dx(u2))*(dy(u1)+dx(u2)) ) // EOM
+
+////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////
+	
+macro LinWeakResiduNS(u,v,p,csiNS,uh,vh,ph)
+(
+	- Div(u,v)*ph  - Div(uh,vh)*p  
+	+ (Conv(u#b,v#b,u)+Conv(u,v,u#b))*uh + (Conv(u#b,v#b,v)+Conv(u,v,v#b))*vh  
+	+ csiNS*LapV(u,v,uh,vh)  
+) // EOM	
+
+////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////
+
+varf vmass(u,uh) = int2d(th)(u*uh); 
+
+varf vStabNScavity([u,v,p],[uh,vh,ph]) = int2d(th)( 
+	// Linearization-NS
+		
+	-LinWeakResiduNS(u,v,p,csiNSb,uh,vh,ph)	
+	
+	)
+	+ on(1,u=1)
+	+ on(2,u=0,v=0)
+	+on(4, v=1);
+	
+varf vMasscavity([u,v,p],[uh,vh,ph]) = int2d(th)( 
+	u*uh + v*vh  
+	);

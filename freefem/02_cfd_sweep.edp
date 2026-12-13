@@ -1,0 +1,88 @@
+// Step 2 - steady base flows Re=1500:500:14000 by continuation, Newton and mesh adaptation.
+// Run from the repository root.
+
+real[int] Reynolds=[1500,2000,2500,3000,3500,4000,4500,5000,5500,6000,6500,7000,7500,8000,8500,9000,9500,10000,10500,11000,11500,12000,12500,13000,13500,14000];
+real tolerance=5.e-8;
+int maximumUpdates=20;
+real damping=1.;
+real nu;
+
+// Seed computed by 01_base_flow_Re1000.edp.
+mesh Th=readmesh("data/raw/cfd/mesh_Re_1000.msh");
+fespace Vh(Th,[P2,P2,P1]);
+Vh [ux,uy,up],[rux,ruy,rup],[dux,duy,dup];
+{ ifstream seed("data/raw/cfd/solution_Re_1000.txt"); seed >> ux[]; }
+
+varf NS([du,dv,dp],[vx,vy,vq]) =
+ int2d(Th)((ux*dx(ux)+uy*dy(ux))*vx+(ux*dx(uy)+uy*dy(uy))*vy
+ +nu*(dx(ux)*dx(vx)+dy(ux)*dy(vx)+dx(uy)*dx(vy)+dy(uy)*dy(vy))
+ -up*(dx(vx)+dy(vy))-vq*(dx(ux)+dy(uy)))
+ +on(1,du=-1.+ux,dv=uy)+on(4,dv=uy)+on(2,du=ux,dv=uy);
+
+varf LNS([du,dv,dp],[vx,vy,vq]) =
+ int2d(Th)((du*dx(ux)+dv*dy(ux))*vx+(du*dx(uy)+dv*dy(uy))*vy
+ +(ux*dx(du)+uy*dy(du))*vx+(ux*dx(dv)+uy*dy(dv))*vy
+ +nu*(dx(du)*dx(vx)+dy(du)*dy(vx)+dx(dv)*dx(vy)+dy(dv)*dy(vy))
+ -dp*(dx(vx)+dy(vy))-vq*(dx(du)+dy(dv)))
+ +on(1,du=1.,dv=1.)+on(4,dv=1.)+on(2,du=1.,dv=1.);
+
+{ ofstream log("results/logs/cfd_generation.csv");
+  log << "reynolds,source,pre_adapt_updates,pre_adapt_residual,post_adapt_updates,post_adapt_residual,converged,cpu_seconds,mesh_vertices,mesh_triangles,mixed_ndof" << endl;
+  log << 1000 << ",seed,0,nan,0,nan,1,0," << Th.nv << "," << Th.nt << "," << Vh.ndof << endl;
+}
+
+for(int icase=0; icase<Reynolds.n; ++icase){
+  int Re=Reynolds[icase];
+  string tag=Re;
+  nu=1./Re;
+  real begin=clock();
+  matrix J;
+
+  // Phase 1: continuation on the mesh inherited from the previous Reynolds.
+  rux[]=NS(0,Vh,tgv=1);
+  real residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+  int preUpdates=0;
+  while(residual>tolerance && preUpdates<maximumUpdates){
+    J=LNS(Vh,Vh,tgv=-1); set(J,solver=sparsesolver);
+    dux[]=J^-1*rux[]; ux[]-=damping*dux[];
+    preUpdates++;
+    rux[]=NS(0,Vh,tgv=1);
+    residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+    cout << "CFD_PRE Re=" << Re << " update=" << preUpdates << " residual=" << residual << endl;
+  }
+  real preResidual=residual;
+
+  // The mesh is solution-dependent, hence its DOF ordering changes from case to case.
+  // hmin prevents near-zero-area boundary triangles during the denser Re sweep.
+  Th=adaptmesh(Th,ux,uy,up,hmin=1.e-4,hmax=0.06,nbvx=100000,splitpbedge=1);
+  [ux,uy,up]=[ux,uy,up];
+  [rux,ruy,rup]=[rux,ruy,rup];
+  [dux,duy,dup]=[dux,duy,dup];
+
+  // Phase 2: reconverge after interpolation onto the newly adapted mesh.
+  rux[]=NS(0,Vh,tgv=1);
+  residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+  int postUpdates=0;
+  while(residual>tolerance && postUpdates<maximumUpdates){
+    J=LNS(Vh,Vh,tgv=-1); set(J,solver=sparsesolver);
+    dux[]=J^-1*rux[]; ux[]-=damping*dux[];
+    postUpdates++;
+    rux[]=NS(0,Vh,tgv=1);
+    residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+    cout << "CFD_POST Re=" << Re << " update=" << postUpdates << " residual=" << residual << endl;
+  }
+  int converged=residual<=tolerance;
+
+  if(converged){
+    savemesh(Th,"data/raw/cfd/mesh_Re_"+tag+".msh");
+    { ofstream solution("data/raw/cfd/solution_Re_"+tag+".txt"); solution << ux[]; }
+  }
+  { ofstream log("results/logs/cfd_generation.csv",append);
+    log << Re << ",generated_continuation," << preUpdates << "," << preResidual << ","
+        << postUpdates << "," << residual << "," << converged << "," << clock()-begin << ","
+        << Th.nv << "," << Th.nt << "," << Vh.ndof << endl;
+  }
+  cout << "CFD_DONE Re=" << Re << " converged=" << converged << " residual=" << residual
+       << " nv=" << Th.nv << " nt=" << Th.nt << endl;
+  if(!converged) exit(1);
+}

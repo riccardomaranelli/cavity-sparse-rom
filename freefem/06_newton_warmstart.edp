@@ -1,0 +1,63 @@
+// Step 6 - fixed-common-mesh Newton comparison at Re=6500.
+// This is an auxiliary initialization benchmark, not a replacement for the
+// adapted-mesh continuation of step 2. Run from the repository root.
+real Re=6500.; real nu=1./Re; real tolerance=5.e-8; int maximumUpdates=20;
+string[int] Methods=["standard","nearest_Re6000","attention_gradient"];
+
+mesh Th=readmesh("data/raw/cfd/mesh_Re_14000.msh");
+fespace Vh(Th,[P2,P2,P1]);
+fespace Vu(Th,P2); fespace Vp(Th,P1);
+Vh [ux,uy,up],[rux,ruy,rup],[dux,duy,dup];
+Vu u0,v0; Vp p0;
+
+varf NS([du,dv,dp],[vx,vy,vq]) =
+ int2d(Th)((ux*dx(ux)+uy*dy(ux))*vx+(ux*dx(uy)+uy*dy(uy))*vy
+ +nu*(dx(ux)*dx(vx)+dy(ux)*dy(vx)+dx(uy)*dx(vy)+dy(uy)*dy(vy))
+ -up*(dx(vx)+dy(vy))-vq*(dx(ux)+dy(uy)))
+ +on(1,du=-1.+ux,dv=uy)+on(4,dv=uy)+on(2,du=ux,dv=uy);
+
+varf LNS([du,dv,dp],[vx,vy,vq]) =
+ int2d(Th)((du*dx(ux)+dv*dy(ux))*vx+(du*dx(uy)+dv*dy(uy))*vy
+ +(ux*dx(du)+uy*dy(du))*vx+(ux*dx(dv)+uy*dy(dv))*vy
+ +nu*(dx(du)*dx(vx)+dy(du)*dy(vx)+dx(dv)*dx(vy)+dy(dv)*dy(vy))
+ -dp*(dx(vx)+dy(vy))-vq*(dx(du)+dy(dv)))
+ +on(1,du=1.,dv=1.)+on(4,dv=1.)+on(2,du=1.,dv=1.);
+
+{ ofstream log("results/tables/warmstart_reconvergence.csv");
+  log << "reynolds,initialization,initial_residual,newton_updates,final_residual,converged,cpu_seconds,mesh_vertices,mesh_triangles,mixed_ndof" << endl;
+}
+
+for(int im=0;im<Methods.n;++im){
+  string method=Methods[im];
+  if(method=="standard") [ux,uy,up]=[1.,0.,0.];
+  else {
+    string prefix="data/warmstart/nearest";
+    if(method=="attention_gradient") prefix="data/warmstart/attgrad";
+    { ifstream f(prefix+"_u.txt"); f >> u0[]; }
+    { ifstream f(prefix+"_v.txt"); f >> v0[]; }
+    { ifstream f(prefix+"_p.txt"); f >> p0[]; }
+    [ux,uy,up]=[u0,v0,p0];
+  }
+  real begin=clock();
+  rux[]=NS(0,Vh,tgv=1);
+  real residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+  real initialResidual=residual; int updates=0; matrix J;
+  while(residual>tolerance && updates<maximumUpdates){
+    J=LNS(Vh,Vh,tgv=-1); set(J,solver=sparsesolver);
+    dux[]=J^-1*rux[]; ux[]-=dux[]; updates++;
+    rux[]=NS(0,Vh,tgv=1);
+    residual=sqrt(int2d(Th)(rux^2+ruy^2+rup^2));
+    cout << "WARMSTART method=" << method << " update=" << updates << " residual=" << residual << endl;
+  }
+  int converged=residual<=tolerance; real elapsed=clock()-begin;
+  string prefix="data/warmstart/reconverged_"+method;
+  u0=ux; v0=uy; p0=up;
+  { ofstream f(prefix+"_u.txt"); f << u0[]; }
+  { ofstream f(prefix+"_v.txt"); f << v0[]; }
+  { ofstream f(prefix+"_p.txt"); f << p0[]; }
+  { ofstream log("results/tables/warmstart_reconvergence.csv",append);
+    log << Re << "," << method << "," << initialResidual << "," << updates << ","
+        << residual << "," << converged << "," << elapsed << "," << Th.nv << ","
+        << Th.nt << "," << Vh.ndof << endl;
+  }
+}

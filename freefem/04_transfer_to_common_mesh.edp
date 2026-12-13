@@ -1,0 +1,52 @@
+// Step 4 - interpolate every case-dependent solution onto one fixed P2/P2/P1 space.
+// This is the essential step that makes snapshot columns comparable. Run from the repository root.
+
+// The last two entries are the confirmation cases of step 3.
+real[int] Reynolds=[1000,1500,2000,2500,3000,3500,4000,4500,5000,5500,6000,6500,7000,7500,8000,8500,9000,9500,10000,10500,11000,11500,12000,12500,13000,13500,14000,2750,10750];
+
+{ ofstream init("results/logs/mesh_transfer.csv");
+  init << "reynolds,source_vertices,source_triangles,source_mixed_ndof,target_p2_ndof,target_p1_ndof,pressure_mean_removed,source_velocity_l2,target_velocity_l2,target_divergence_l2,inlet_bc_l2,wall_bc_l2,symmetry_bc_l2" << endl;
+}
+
+for(int icase=0; icase<Reynolds.n; ++icase){
+  int Re=Reynolds[icase];
+  string tag=Re;
+
+  // Source FE space: different mesh and different vector length at every Reynolds.
+  mesh sourceMesh=readmesh("data/raw/cfd/mesh_Re_"+tag+".msh");
+  fespace SourceSpace(sourceMesh,[P2,P2,P1]);
+  SourceSpace [us,vs,ps];
+  { ifstream solution("data/raw/cfd/solution_Re_"+tag+".txt"); solution >> us[]; }
+  real sourceVelocityL2=sqrt(int2d(sourceMesh)(us^2+vs^2));
+
+  // Target FE space: exactly the same mesh and DOF ordering for all snapshots.
+  mesh commonMesh=readmesh("data/raw/cfd/mesh_Re_14000.msh");
+  fespace VelocitySpace(commonMesh,P2);
+  fespace PressureSpace(commonMesh,P1);
+  VelocitySpace u=us,v=vs;
+  PressureSpace p=ps;
+
+  // Fix the arbitrary pressure constant consistently after interpolation.
+  real area=int2d(commonMesh)(1.);
+  real pressureMean=int2d(commonMesh)(p)/area;
+  p=p-pressureMean;
+
+  real targetVelocityL2=sqrt(int2d(commonMesh)(u^2+v^2));
+  real divergenceL2=sqrt(int2d(commonMesh)((dx(u)+dy(v))^2));
+  real inletError=sqrt(int1d(commonMesh,1)((u-1.)^2+v^2));
+  real wallError=sqrt(int1d(commonMesh,2)(u^2+v^2));
+  real symmetryError=sqrt(int1d(commonMesh,4)(v^2));
+
+  { ofstream out("data/processed/fields/u_Re_"+tag+".txt"); out << u[]; }
+  { ofstream out("data/processed/fields/v_Re_"+tag+".txt"); out << v[]; }
+  { ofstream out("data/processed/fields/p_Re_"+tag+".txt"); out << p[]; }
+  { ofstream log("results/logs/mesh_transfer.csv",append);
+    log << Re << "," << sourceMesh.nv << "," << sourceMesh.nt << "," << SourceSpace.ndof << ","
+        << VelocitySpace.ndof << "," << PressureSpace.ndof << "," << pressureMean << ","
+        << sourceVelocityL2 << "," << targetVelocityL2 << "," << divergenceL2 << ","
+        << inletError << "," << wallError << "," << symmetryError << endl;
+  }
+  cout << "TRANSFER_DONE Re=" << Re << " source_ndof=" << SourceSpace.ndof
+       << " target_p2=" << VelocitySpace.ndof << " velocity_l2=" << targetVelocityL2 << endl;
+}
+
